@@ -373,17 +373,25 @@ fi
 log "Erste Meldung"
 res=""
 for _ in $(seq 1 30); do
-  res="$(journalctl -u mbm-status-agent --since "$SINCE" -o cat --no-pager 2>/dev/null | grep -E 'Meldungen gehen an|nicht erreichbar|abgelehnt|fehlt|Uhrzeit' | tail -1 || true)"
+  res="$(journalctl -u mbm-status-agent --since "$SINCE" -o cat --no-pager 2>/dev/null | grep -E 'Meldungen gehen an|Angemeldet bei|nicht erreichbar|abgelehnt|fehlt|Uhrzeit' | tail -1 || true)"
   [[ -n "$res" ]] && break
   sleep 1
 done
 systemctl is-active --quiet mbm-status-agent || { journalctl -u mbm-status-agent -n 20 --no-pager; die "Der Dienst läuft nicht."; }
 case "$res" in
+  *"wartet auf Bestätigung"*)
+    ok "Beim Panel angemeldet"
+    echo
+    echo "  ${Y}${B}Jetzt im Panel bestätigen:${N} /admin → „Server und Dienste“ → $(cat /proc/sys/kernel/hostname) → „Bestätigen“"
+    echo "  ${Y}Ohne Bestätigung innerhalb von 10 Minuten werden Hostname und IP gesperrt.${N}"
+    echo "  (Neue Server müssen bestätigt werden, weil diese Skripte öffentlich sind.)"
+    ;;
   *"Meldungen gehen an"*) ok "${res}" ;;
   "") warn "Noch keine Antwort – Stand prüfen: journalctl -u mbm-status-agent -n 20" ;;
   *) warn "$res"
      case "$res" in
        *"keine neuen Clients"*) warn "Im Panel unter Einstellungen „Neue Clients annehmen“ einschalten – der Agent versucht es alle 30 Sekunden weiter." ;;
+       *"gesperrt"*) warn "Dieser Server ist im Panel gesperrt. Freigeben: /admin → „Server und Dienste“ → „Gesperrt und freigeben“ → Hostname $(cat /proc/sys/kernel/hostname) eingeben. Der Agent versucht es alle 5 Minuten weiter." ;;
        *"nicht erreichbar"*) warn "Firewall/Port prüfen: Das Panel nimmt Meldungen auf Port $AGENT_PORT (IP) bzw. 443 (Domain) an. Der Agent versucht es alle 30 Sekunden weiter." ;;
      esac ;;
 esac
@@ -391,8 +399,8 @@ esac
 cat <<TXT
 
   ${G}${B}Fertig.${N} $(cat /proc/sys/kernel/hostname) meldet sich alle 30 Sekunden beim Panel.
-    Im Panel:   /admin → „Server und Dienste“ → Namen vergeben, auf eine Seite ziehen, einschalten
-                (neue Server und Dienste sind nie automatisch öffentlich)
+    Im Panel:   /admin → „Server und Dienste“ → neuen Server bestätigen (10 Minuten Zeit), dann Namen
+                vergeben, auf eine Seite ziehen, einschalten (neue Server und Dienste sind nie automatisch öffentlich)
     Dienste:    sudo mbm-status-agent-dienste          (anzeigen | hinzufuegen NAME | entfernen NAME)
     Update:     sudo mbm-status-agent-update
     Entfernen:  sudo bash $OPT/uninstall.sh

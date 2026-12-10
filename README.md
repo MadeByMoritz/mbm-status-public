@@ -32,7 +32,8 @@ curl -fsSLO https://raw.githubusercontent.com/MadeByMoritz/mbm-status-public/mai
 ```
 
 Gefragt wird nur die **Adresse des Status-Panels**: IP-Adresse (z. B. `203.0.113.10`) oder Domain
-(z. B. `status.madebymoritz.de`). Enter – fertig. Der Server meldet sich ab jetzt alle 30 Sekunden.
+(z. B. `status.madebymoritz.de`). Enter. Danach den Server im Panel **bestätigen** (siehe unten) – ab dann meldet er sich
+alle 30 Sekunden.
 
 ## systemd-Dienst überwachen
 
@@ -45,10 +46,18 @@ Für weitere Dienste einfach noch einmal ausführen. Fehlt der Agent, wird er gl
 
 Ohne Rückfragen: `sudo bash install-client-service.sh --panel status.madebymoritz.de --dienst moritzsoft-website`
 
-## Danach
+## Danach: im Panel bestätigen
 
-Neue Server und Dienste erscheinen im Panel unter **Server und Dienste** und sind **nie automatisch öffentlich**.
-Dort Namen vergeben, auf eine Seite ziehen und einschalten.
+Weil diese Skripte öffentlich sind, kann sich jeder anmelden – angenommen wird aber nur, was im Panel **bestätigt** wird:
+
+1. Der neue Server erscheint im Panel unter **Server und Dienste → Wartet auf Bestätigung** (Hostname, IP, System, Dienste).
+2. **Innerhalb von 10 Minuten „Bestätigen“** – sonst werden Hostname und IP gesperrt. Gesperrte Server werden abgelehnt,
+   auch mit neuem Schlüssel; der Agent fragt dann nur noch alle 5 Minuten.
+3. **Freigeben:** im Panel Hostname oder IP eingeben. Das hebt die Sperre auf und lässt die nächste Anmeldung ohne
+   Bestätigung zu – das geht auch schon vor der Installation.
+
+Unbestätigte Server bekommen keine Monitore, sind nie öffentlich und lösen keine Benachrichtigung aus.
+Nach dem Bestätigen: Namen vergeben, auf eine Seite ziehen und einschalten (neue Monitore sind nie automatisch öffentlich).
 
 Nichts zu tun bei: IP-Wechsel des Servers, Neustart, neu gestarteten oder abgestürzten Diensten, Neustart des Panels.
 Der Agent erkennt sich am Hostnamen und an seinem eigenen Schlüssel und meldet sich von selbst wieder.
