@@ -56,13 +56,19 @@ Wird ein Server neu aufgesetzt (gleicher Hostname, gleiche IP), übernimmt er se
 
 | Befehl | Wirkung |
 |---|---|
-| `sudo mbm-status-agent-update` | neueste Skripte und neuesten Agent holen (`update.sh`), Einstellungen bleiben |
+| `sudo mbm-status-agent-update` | sofort aktualisieren (`update.sh`), Einstellungen bleiben |
 | `sudo mbm-status-agent-dienste` | überwachte Dienste anzeigen |
 | `sudo mbm-status-agent-dienste hinzufuegen NAME` | Dienst dazunehmen (gilt sofort, ohne Neustart) |
 | `sudo mbm-status-agent-dienste entfernen NAME` | Dienst nicht mehr melden |
 | `systemctl status mbm-status-agent` | läuft der Agent? |
 | `journalctl -u mbm-status-agent -n 20` | was meldet er? (nur Änderungen, keine Zeile alle 30 Sekunden) |
 | `sudo bash /opt/mbm-status-agent/uninstall.sh` | alles wieder entfernen |
+
+## Updates
+
+Jeder Client holt sich **einmal pro Woche** (Sonntagnacht, zufällig verteilt) selbst die neueste Version – aber nur,
+wenn die **Signatur** von `SHA256SUMS` zum Release-Schlüssel von Made by Moritz passt und jede Datei ihre Prüfsumme hat.
+Sonst passiert nichts. Abschalten: `sudo bash /opt/mbm-status-agent/install-client-server.sh --update --ohne-auto-update`.
 
 ## Was gemeldet wird
 
@@ -81,11 +87,14 @@ Sonst nichts: keine Prozesslisten, keine Dateien, keine Logs, keine Benutzer.
   (`/var/lib/mbm-status-agent/key`, nur für den Agent lesbar) und signiert jede Meldung. Über die Leitung geht
   nie ein Geheimnis – auch nicht bei reinem HTTP auf die IP. Fälschen, Wiederholen (Zeitstempel muss steigen)
   oder einen laufenden Server übernehmen ist nicht möglich.
-* **Geprüfter Download:** Der Agent wird nur installiert, wenn seine SHA-256-Summe zu `bin/SHA256SUMS` passt.
+* **Signiert und geprüft:** `SHA256SUMS` deckt Skripte und Agent ab und ist mit dem Ed25519-Release-Schlüssel signiert
+  (`SHA256SUMS.sig`, öffentlicher Schlüssel `mbm-status-release.pub.pem`, auch im Agent eingebaut). Installiert und
+  aktualisiert wird nur bei gültiger Signatur und passenden Prüfsummen.
 * **Wenig Rechte:** eigener Systembenutzer `mbm-status-agent` (Fallback ohne D-Bus: root ohne jede Capability),
   System schreibgeschützt, `/home`, `/root`, SSH-Schlüssel und Passwortdateien unsichtbar, nur Netzwerk und
   `systemctl show`, höchstens 32 MB RAM.
 * **Klein:** eine Datei in Rust, ca. 2 MB, ca. 2–3 MB RAM, ein Thread; fragt alle 30 Sekunden ab und schläft dazwischen.
+* **Dauerlast:** Liegen CPU, RAM oder Platte länger über der Grenze, meldet das Panel das (SMS über mbm-sms, wenn eingerichtet).
 
 ## Voraussetzungen
 
@@ -98,7 +107,9 @@ install-client-server.sh   Server überwachen
 install-client-service.sh  systemd-Dienst überwachen (gleiches Skript, fragt nach dem Dienst)
 update.sh                  neueste Version holen
 uninstall.sh               entfernen
-bin/                       mbm-status-agent für x86_64 und aarch64 + SHA256SUMS
+bin/                       mbm-status-agent für x86_64 und aarch64
+SHA256SUMS, SHA256SUMS.sig Prüfsummen aller Dateien + Signatur
+mbm-status-release.pub.pem öffentlicher Release-Schlüssel
 assets/                    Logos für diese Seite
 ```
 

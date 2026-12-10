@@ -13,15 +13,17 @@
 #    --panel ADRESSE      Adresse ohne Rückfrage (IP, IP:Port, Domain oder http(s)://…)
 #    --dienst NAME        Dienst ohne Rückfrage (mehrfach möglich), z. B. --dienst moritzsoft-website
 #    --update             nichts fragen, Einstellungen behalten, nur Agent und Skripte erneuern
+#    --ohne-auto-update   kein wöchentliches Auto-Update (Standard: an)
 #    --ja                 keine Rückfragen (für Automatisierung)
 #
 #  Was passiert:
 #    1. Agent (mbm-status-agent, eine Datei, ca. 2 MB, braucht ca. 3 MB RAM) nach /usr/local/bin –
-#       aus bin/ neben diesem Skript oder aus github.com/MadeByMoritz/mbm-status-public (SHA-256 geprüft)
+#       aus bin/ neben diesem Skript oder aus github.com/MadeByMoritz/mbm-status-public –
+#       nur wenn die Signatur von SHA256SUMS (Ed25519-Release-Schlüssel) und die SHA-256-Summe stimmen
 #    2. Systembenutzer „mbm-status-agent“ (falls systemctl für ihn funktioniert, sonst root ohne Rechte)
 #    3. /etc/mbm-status-agent/agent.conf mit Panel-Adresse und Diensten
 #    4. systemd-Dienst „mbm-status-agent“ (gehärtet, startet bei jedem Boot, startet sich bei Fehlern neu)
-#    5. Befehle: mbm-status-agent-dienste, mbm-status-agent-update
+#    5. Befehle: mbm-status-agent-dienste, mbm-status-agent-update; wöchentliches Auto-Update (nur signiert)
 #    6. Test: erste Meldung muss vom Panel angenommen werden
 # =============================================================================
 # shellcheck disable=SC1111  # deutsche Anführungszeichen sind gewollt
@@ -44,13 +46,22 @@ warn() { echo "  ${Y}!${N} $*"; }
 die()  { echo "  ${R}✘ $*${N}" >&2; exit 1; }
 trap 'die "Abbruch in Zeile $LINENO (siehe Ausgabe oben)."' ERR
 
-PANEL_ARG=""; SERVICES_ARG=(); UPDATE=0; YES=0
+PANEL_ARG=""; SERVICES_ARG=(); UPDATE=0; YES=0; QUELLE=""; AUTO_ARG=""
+
+# Öffentlicher Release-Schlüssel (Ed25519). Der private Teil liegt nur bei Moritz.
+RELEASE_PUB='-----BEGIN PUBLIC KEY-----
+MCowBQYDK2VwAyEA9ZQpoxBAvlMZXqmLNHqwJQW3i1tnd5SWTYmtvPdb9cw=
+-----END PUBLIC KEY-----'
+
 while (($#)); do
   case "$1" in
     --panel) PANEL_ARG="${2:?--panel braucht eine Adresse}"; shift 2 ;;
     --dienst|--service) SERVICES_ARG+=("${2:?--dienst braucht einen Namen}"); shift 2 ;;
     --server) MODE=server; shift ;;
     --update) UPDATE=1; YES=1; shift ;;
+    --quelle) QUELLE="${2:?--quelle braucht einen Ordner}"; shift 2 ;;
+    --ohne-auto-update) AUTO_ARG=0; shift ;;
+    --mit-auto-update) AUTO_ARG=1; shift ;;
     --ja|--yes|-y) YES=1; shift ;;
     -h|--help) sed -n 3,26p "$0" 2>/dev/null || true; exit 0 ;;
     *) die "Unbekannte Option: $1" ;;
@@ -157,22 +168,44 @@ case "$(uname -m)" in
   *) die "Diese Architektur wird nicht unterstützt: $(uname -m) (nur x86_64 und aarch64)" ;;
 esac
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
+FILES=(install-client-server.sh install-client-service.sh update.sh uninstall.sh)
 fetch() { curl -fsSL --proto '=https' --tlsv1.2 --retry 3 --retry-delay 2 -o "$2" "$REPO_RAW/$1"; }
-if [[ -n "$SRC" && -f "$SRC/bin/mbm-status-agent-$ARCH" && -f "$SRC/bin/SHA256SUMS" ]]; then
-  cp "$SRC/bin/mbm-status-agent-$ARCH" "$SRC/bin/SHA256SUMS" "$TMP/"
-  for f in update.sh uninstall.sh install-client-server.sh install-client-service.sh; do [[ -f "$SRC/$f" ]] && cp "$SRC/$f" "$TMP/"; done
-  ok "aus $SRC/bin"
+if [[ -z "$QUELLE" && -n "$SRC" && -f "$SRC/bin/mbm-status-agent-$ARCH" && -f "$SRC/SHA256SUMS" ]]; then QUELLE="$SRC"; fi
+mkdir -p "$TMP/bin"
+if [[ -n "$QUELLE" ]]; then
+  cp "$QUELLE/SHA256SUMS" "$QUELLE/SHA256SUMS.sig" "$TMP/" 2>/dev/null || die "SHA256SUMS(.sig) fehlt in $QUELLE"
+  cp "$QUELLE/bin/mbm-status-agent-$ARCH" "$TMP/bin/"
+  for f in "${FILES[@]}"; do [[ -f "$QUELLE/$f" ]] && cp "$QUELLE/$f" "$TMP/"; done
+  ok "aus $QUELLE"
 else
-  fetch "bin/mbm-status-agent-$ARCH" "$TMP/mbm-status-agent-$ARCH" || die "Download fehlgeschlagen ($REPO_RAW)"
-  fetch "bin/SHA256SUMS" "$TMP/SHA256SUMS" || die "Prüfsummen nicht ladbar"
-  for f in update.sh uninstall.sh install-client-server.sh install-client-service.sh; do fetch "$f" "$TMP/$f" || warn "$f nicht ladbar"; done
+  fetch SHA256SUMS "$TMP/SHA256SUMS" && fetch SHA256SUMS.sig "$TMP/SHA256SUMS.sig" || die "Prüfsummen nicht ladbar ($REPO_RAW)"
+  fetch "bin/mbm-status-agent-$ARCH" "$TMP/bin/mbm-status-agent-$ARCH" || die "Download fehlgeschlagen ($REPO_RAW)"
+  for f in "${FILES[@]}"; do fetch "$f" "$TMP/$f" || warn "$f nicht ladbar"; done
   ok "von github.com/MadeByMoritz/mbm-status-public"
 fi
-(cd "$TMP" && grep " mbm-status-agent-$ARCH\$" SHA256SUMS | sha256sum -c --quiet -) || die "Prüfsumme stimmt nicht – nichts installiert."
-install -m 0755 "$TMP/mbm-status-agent-$ARCH" "$BIN.new" && mv -f "$BIN.new" "$BIN"
-ok "$("$BIN" version) → $BIN (SHA-256 geprüft)"
+# 1. Signatur von SHA256SUMS mit dem Release-Schlüssel prüfen (openssl, sonst der schon installierte Agent)
+SIGOK=0
+if command -v openssl >/dev/null; then
+  printf '%s\n' "$RELEASE_PUB" > "$TMP/release.pub"
+  base64 -d "$TMP/SHA256SUMS.sig" > "$TMP/sig.bin" 2>/dev/null \
+    && openssl pkeyutl -verify -pubin -inkey "$TMP/release.pub" -rawin -in "$TMP/SHA256SUMS" -sigfile "$TMP/sig.bin" >/dev/null 2>&1 && SIGOK=1
+  [[ $SIGOK == 1 ]] || die "Signatur von SHA256SUMS ist ungültig – nichts installiert."
+elif [[ -x "$BIN" ]] && "$BIN" verify "$TMP/SHA256SUMS" "$TMP/SHA256SUMS.sig" >/dev/null 2>&1; then
+  SIGOK=1
+elif [[ -x "$BIN" ]]; then
+  die "Signatur von SHA256SUMS ist ungültig – nichts installiert."
+else
+  warn "openssl fehlt – Signatur nicht prüfbar, nur SHA-256 (apt install openssl für volle Prüfung)"
+fi
+# 2. SHA-256 jeder Datei
+(cd "$TMP" && grep -E " (bin/mbm-status-agent-$ARCH|install-client-server.sh|install-client-service.sh|update.sh|uninstall.sh)\$" SHA256SUMS | sha256sum -c --quiet --ignore-missing -) \
+  || die "Prüfsumme stimmt nicht – nichts installiert."
+grep -q " bin/mbm-status-agent-$ARCH\$" "$TMP/SHA256SUMS" || die "Agent für $ARCH fehlt in SHA256SUMS."
+install -m 0755 "$TMP/bin/mbm-status-agent-$ARCH" "$BIN.new" && mv -f "$BIN.new" "$BIN"
+ok "$("$BIN" version) → $BIN ($([[ $SIGOK == 1 ]] && echo "Signatur und SHA-256 geprüft" || echo "SHA-256 geprüft"))"
 install -d -m 0755 "$OPT"
-for f in update.sh uninstall.sh install-client-server.sh install-client-service.sh; do [[ -f "$TMP/$f" ]] && install -m 0755 "$TMP/$f" "$OPT/$f"; done
+for f in "${FILES[@]}"; do [[ -f "$TMP/$f" ]] && install -m 0755 "$TMP/$f" "$OPT/$f"; done
+install -m 0644 "$TMP/SHA256SUMS" "$OPT/SHA256SUMS"   # zeigt, welche Version installiert ist (für das Auto-Update)
 
 # --- 2. Benutzer -----------------------------------------------------------------------------------------
 log "Rechte"
@@ -187,6 +220,8 @@ else
   ok "Agent läuft als Benutzer $USER_NAME"
 fi
 
+AUTO="$(conf_get AUTO_UPDATE)"; AUTO="${AUTO:-1}"; [[ -n "$AUTO_ARG" ]] && AUTO="$AUTO_ARG"
+
 # --- 3. Einstellungen --------------------------------------------------------------------------------------
 log "Einstellungen"
 install -d -m 0755 "$ETC"
@@ -196,6 +231,8 @@ cat > "$CONF.new" <<EOF
 PANEL="$PANEL"
 # Überwachte systemd-Dienste (Änderungen gelten ohne Neustart): sudo mbm-status-agent-dienste
 SERVICES="${SERVICES[*]}"
+# Wöchentliches Auto-Update (nur signierte Releases): 1 = an, 0 = aus
+AUTO_UPDATE="$AUTO"
 EOF
 chmod 0644 "$CONF.new"; mv -f "$CONF.new" "$CONF"
 ok "$CONF"
@@ -298,6 +335,39 @@ systemctl enable mbm-status-agent >/dev/null 2>&1
 SINCE="$(date '+%Y-%m-%d %H:%M:%S')"
 systemctl restart mbm-status-agent
 ok "Dienst mbm-status-agent läuft und startet bei jedem Boot"
+
+# Wöchentliches Auto-Update: holt nur Releases mit gültiger Signatur, sonst passiert nichts
+cat > /etc/systemd/system/mbm-status-agent-update.service <<EOF
+[Unit]
+Description=mbm-status-agent: Auto-Update (nur signierte Releases)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash $OPT/update.sh --auto
+Nice=10
+EOF
+cat > /etc/systemd/system/mbm-status-agent-update.timer <<'EOF'
+[Unit]
+Description=mbm-status-agent: wöchentliches Auto-Update
+
+[Timer]
+OnCalendar=Sun *-*-* 03:00:00
+RandomizedDelaySec=6h
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+EOF
+systemctl daemon-reload
+if [[ $AUTO == 1 ]]; then
+  systemctl enable --now mbm-status-agent-update.timer >/dev/null 2>&1
+  ok "Auto-Update: wöchentlich, nur signierte Releases (aus: sudo bash $OPT/install-client-server.sh --update --ohne-auto-update)"
+else
+  systemctl disable --now mbm-status-agent-update.timer >/dev/null 2>&1 || true
+  ok "Auto-Update aus (manuell: sudo mbm-status-agent-update)"
+fi
 
 # --- 5. Test -----------------------------------------------------------------------------------------------
 log "Erste Meldung"
